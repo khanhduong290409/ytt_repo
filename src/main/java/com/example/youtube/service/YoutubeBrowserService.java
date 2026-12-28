@@ -52,8 +52,60 @@ public class YoutubeBrowserService {
     }
 
     private BrowserResult runBrowserFlow(String videoId, String title, String channelUrl) {
-        String step = "khởi động Playwright/Chromium";
         try (Playwright playwright = Playwright.create()) {
+            // Cách 1: mở thẳng trang kết quả tìm kiếm (giống hệt gõ tên vào ô search rồi Enter).
+            log.info("Searching for \"{}\"", title);
+            String searchUrl = "https://www.youtube.com/results?search_query="
+                    + java.net.URLEncoder.encode(title, java.nio.charset.StandardCharsets.UTF_8);
+            Attempt search = attempt(playwright, videoId, searchUrl, "kết quả tìm kiếm", 0);
+            if (search.result() != null) {
+                return search.result();
+            }
+            int checked = search.checked();
+
+            // Cách 2: không thấy thì mở trang danh sách video của kênh, bằng một Chromium MỚI
+            // (Chromium cũ đã tắt hẳn, nên không cộng dồn RAM của hai trang).
+            if (channelUrl != null) {
+                String channelVideosUrl = channelUrl.replaceAll("/+$", "") + "/videos";
+                log.info("Not found in search ({} checked). Trying channel page {} with a fresh Chromium",
+                        checked, channelVideosUrl);
+                Attempt channel = attempt(playwright, videoId, channelVideosUrl, "trang kênh", checked);
+                if (channel.result() != null) {
+                    return channel.result();
+                }
+                checked += channel.checked();
+            }
+
+            return new BrowserResult(
+                    true,
+                    false,
+                    false,
+                    null,
+                    null,
+                    checked,
+                    "Không tìm thấy đúng video trong " + checked
+                            + " video đã kiểm tra (kết quả tìm kiếm"
+                            + (channelUrl != null ? " + trang kênh" : "") + ")."
+            );
+        } catch (PlaywrightException exception) {
+            log.warn("Playwright failed to start: {}", exception.getMessage());
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_GATEWAY,
+                    "Không khởi động được Playwright. Chi tiết: " + exception.getMessage()
+            );
+        }
+    }
+
+    /** Kết quả một lần thử: result != null nghĩa là đã tìm thấy và click (thành công hoặc không). */
+    private record Attempt(BrowserResult result, int checked) {
+    }
+
+    /**
+     * Mở một Chromium riêng, vào {@code url}, tìm video và click nếu thấy, rồi tắt hẳn Chromium.
+     */
+    private Attempt attempt(Playwright playwright, String videoId, String url, String via, int previouslyChecked) {
+        String step = "khởi động Chromium cho " + via;
+        try {
             Browser browser = playwright.chromium().launch(
                     new BrowserType.LaunchOptions()
                             .setHeadless(true)
@@ -83,9 +135,9 @@ public class YoutubeBrowserService {
                 // Chặn luôn script quảng cáo/theo dõi: rất nặng mà không cần cho việc tìm và click video.
                 context.route("**/*", route -> {
                     String type = route.request().resourceType();
-                    String url = route.request().url();
+                    String requestUrl = route.request().url();
                     if ("image".equals(type) || "media".equals(type) || "font".equals(type)
-                            || isAdOrTracking(url)) {
+                            || isAdOrTracking(requestUrl)) {
                         route.abort();
                     } else {
                         route.resume();
@@ -97,58 +149,20 @@ public class YoutubeBrowserService {
                     page.setDefaultTimeout(20_000);
                     page.setDefaultNavigationTimeout(45_000);
 
-                    // Mở thẳng trang kết quả tìm kiếm (giống hệt gõ tên vào ô search rồi Enter),
-                    // bỏ qua trang chủ YouTube để tiết kiệm RAM trên máy chủ nhỏ.
-                    step = "mở trang kết quả tìm kiếm cho \"" + title + "\"";
-                    log.info("Searching for \"{}\"", title);
+                    step = "mở " + via + " (" + url + ")";
                     page.navigate(
-                            "https://www.youtube.com/results?search_query="
-                                    + java.net.URLEncoder.encode(title, java.nio.charset.StandardCharsets.UTF_8),
+                            url,
                             new Page.NavigateOptions()
                                     .setWaitUntil(WaitUntilState.DOMCONTENTLOADED)
                                     .setTimeout(60_000)
                     );
 
-                    step = "đọc kết quả tìm kiếm cho \"" + title + "\"";
-                    // Cách 1: tìm trong kết quả tìm kiếm theo tên video.
+                    step = "đọc danh sách video ở " + via;
                     ScanResult scan = scanForVideo(page, videoId);
-                    int count = scan.checked();
-                    String via = "kết quả tìm kiếm";
-
-                    // Cách 2: không thấy thì vào trang danh sách video của kênh và tìm ở đó.
-                    if (!scan.found() && channelUrl != null) {
-                        step = "mở trang video của kênh " + channelUrl;
-                        String channelVideosUrl = channelUrl.replaceAll("/+$", "") + "/videos";
-                        log.info("Not found in search ({} checked). Trying channel page {}", count, channelVideosUrl);
-                        // Đóng trang tìm kiếm để giải phóng RAM trước khi mở trang kênh.
-                        page.close();
-                        page = context.newPage();
-                        page.setDefaultTimeout(20_000);
-                        page.setDefaultNavigationTimeout(60_000);
-                        page.navigate(
-                                channelVideosUrl,
-                                new Page.NavigateOptions()
-                                        .setWaitUntil(WaitUntilState.DOMCONTENTLOADED)
-                                        .setTimeout(45_000)
-                        );
-                        scan = scanForVideo(page, videoId);
-                        count += scan.checked();
-                        via = "trang kênh";
-                    }
-
                     if (!scan.found()) {
-                        return new BrowserResult(
-                                true,
-                                false,
-                                false,
-                                null,
-                                null,
-                                count,
-                                "Không tìm thấy đúng video trong " + count
-                                        + " video đã kiểm tra (kết quả tìm kiếm"
-                                        + (channelUrl != null ? " + trang kênh" : "") + ")."
-                        );
+                        return new Attempt(null, scan.checked());
                     }
+                    int count = previouslyChecked + scan.checked();
 
                     step = "click video và chờ trang xem video mở ra";
                     log.info("Target video found via {}. Clicking it.", via);
@@ -171,7 +185,7 @@ public class YoutubeBrowserService {
                     String accessedUrl = page.url();
                     String accessedId = extractIdSafely(accessedUrl);
                     if (!videoId.equals(accessedId)) {
-                        return new BrowserResult(
+                        return new Attempt(new BrowserResult(
                                 true,
                                 true,
                                 false,
@@ -179,10 +193,10 @@ public class YoutubeBrowserService {
                                 page.title(),
                                 count,
                                 "Đã click kết quả nhưng URL cuối cùng không khớp video yêu cầu."
-                        );
+                        ), count);
                     }
 
-                    return new BrowserResult(
+                    return new Attempt(new BrowserResult(
                             true,
                             true,
                             true,
@@ -190,15 +204,18 @@ public class YoutubeBrowserService {
                             page.title(),
                             count,
                             "Đã tìm thấy đúng video qua " + via + " và truy cập trang video thành công."
-                    );
+                    ), count);
                 } catch (PlaywrightException exception) {
                     saveDebugScreenshot(page);
                     throw exception;
-                } finally {
-                    context.close();
                 }
             } finally {
-                browser.close();
+                // Tắt hẳn Chromium: trả lại toàn bộ RAM trước lần thử tiếp theo.
+                try {
+                    browser.close();
+                } catch (PlaywrightException ignored) {
+                    // Chromium có thể đã tự thoát; không sao.
+                }
             }
 
         } catch (PlaywrightException exception) {
