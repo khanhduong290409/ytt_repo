@@ -17,8 +17,9 @@ import java.util.concurrent.TimeUnit;
 public class YoutubeBrowserService {
 
     private static final Logger log = LoggerFactory.getLogger(YoutubeBrowserService.class);
-    private static final int MAX_RESULTS_TO_CHECK = 40;
-    private static final int MAX_SCROLL_ROUNDS = 8;
+    // Dò tối đa 20 video mỗi trang (kết quả tìm kiếm / trang kênh): ít cuộn hơn, ít RAM hơn.
+    private static final int MAX_RESULTS_TO_CHECK = 20;
+    private static final int MAX_SCROLL_ROUNDS = 3;
 
     // Giới hạn một Chromium job tại một thời điểm để tránh làm cạn RAM.
     private final Semaphore browserSemaphore = new Semaphore(1);
@@ -64,6 +65,9 @@ public class YoutubeBrowserService {
                                     "--disable-extensions",
                                     "--disable-background-networking",
                                     "--renderer-process-limit=1",
+                                    // Gộp mọi thứ vào một tiến trình: bớt vài chục MB mỗi tiến trình phụ.
+                                    "--single-process",
+                                    "--no-zygote",
                                     "--mute-audio"
                             ))
             );
@@ -231,6 +235,10 @@ public class YoutubeBrowserService {
                 String candidateId = extractIdSafely(href);
                 if (candidateId == null) {
                     continue;
+                }
+                // Dừng đúng ở giới hạn: không xét quá MAX_RESULTS_TO_CHECK video khác nhau.
+                if (!seenIds.contains(candidateId) && seenIds.size() >= MAX_RESULTS_TO_CHECK) {
+                    break;
                 }
                 seenIds.add(candidateId);
                 if (videoId.equals(candidateId)) {
