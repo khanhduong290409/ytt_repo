@@ -72,7 +72,7 @@ public class YoutubeBrowserService {
                 BrowserContext context = browser.newContext(
                         new Browser.NewContextOptions()
                                 .setLocale("vi-VN")
-                                .setViewportSize(1365, 900)
+                                .setViewportSize(1280, 720)
                 );
 
                 // Không tải ảnh, video, font: chỉ cần đọc link và click, tiết kiệm nhiều RAM.
@@ -90,24 +90,19 @@ public class YoutubeBrowserService {
                     page.setDefaultTimeout(20_000);
                     page.setDefaultNavigationTimeout(45_000);
 
-                    step = "mở trang chủ YouTube";
-                    log.info("Opening YouTube home page");
+                    // Mở thẳng trang kết quả tìm kiếm (giống hệt gõ tên vào ô search rồi Enter),
+                    // bỏ qua trang chủ YouTube để tiết kiệm RAM trên máy chủ nhỏ.
+                    step = "mở trang kết quả tìm kiếm cho \"" + title + "\"";
+                    log.info("Searching for \"{}\"", title);
                     page.navigate(
-                            "https://www.youtube.com/",
+                            "https://www.youtube.com/results?search_query="
+                                    + java.net.URLEncoder.encode(title, java.nio.charset.StandardCharsets.UTF_8),
                             new Page.NavigateOptions()
                                     .setWaitUntil(WaitUntilState.DOMCONTENTLOADED)
-                                    .setTimeout(45_000)
+                                    .setTimeout(60_000)
                     );
 
-                    step = "tìm ô tìm kiếm (có thể bị trang cookie/consent che)";
-                    log.info("Waiting for search box");
-                    Locator searchBox = page.locator("input[name='search_query']");
-                    searchBox.waitFor(new Locator.WaitForOptions().setState(WaitForSelectorState.VISIBLE));
-                    searchBox.fill(title);
-                    submitSearch(page, searchBox, title);
-
-                    step = "chờ kết quả tìm kiếm cho \"" + title + "\"";
-                    log.info("Searching for \"{}\"", title);
+                    step = "đọc kết quả tìm kiếm cho \"" + title + "\"";
                     // Cách 1: tìm trong kết quả tìm kiếm theo tên video.
                     ScanResult scan = scanForVideo(page, videoId);
                     int count = scan.checked();
@@ -251,56 +246,6 @@ public class YoutubeBrowserService {
             page.mouse().wheel(0, 4_000);
         }
         return new ScanResult(false, seenIds.size());
-    }
-
-    /**
-     * Gửi tìm kiếm. YouTube đôi khi bỏ qua phím Enter khi JavaScript của trang chưa sẵn sàng,
-     * nên thử lần lượt: Enter → bấm nút tìm kiếm → mở thẳng trang kết quả.
-     */
-    private void submitSearch(Page page, Locator searchBox, String title) {
-        searchBox.press("Enter");
-        if (waitForResultsPage(page)) {
-            return;
-        }
-
-        log.info("Enter did not submit the search, clicking the search button");
-        try {
-            searchBox.fill(title);
-            page.locator("button[aria-label='Search'], button[aria-label='Tìm kiếm'], " +
-                    "#search-icon-legacy, button.ytSearchboxComponentSearchButton").first().click(
-                    new Locator.ClickOptions().setTimeout(5_000));
-        } catch (PlaywrightException ignored) {
-            // Không tìm thấy nút: chuyển sang cách cuối cùng bên dưới.
-        }
-        if (waitForResultsPage(page)) {
-            return;
-        }
-
-        log.info("Search button did not work either, opening the results page directly");
-        page.navigate(
-                "https://www.youtube.com/results?search_query="
-                        + java.net.URLEncoder.encode(title, java.nio.charset.StandardCharsets.UTF_8),
-                new Page.NavigateOptions()
-                        .setWaitUntil(WaitUntilState.DOMCONTENTLOADED)
-                        .setTimeout(45_000)
-        );
-        log.info("After direct navigation, page url = {}", page.url());
-    }
-
-    /** Chờ tối đa ~5 giây và kiểm tra URL thật có đang ở trang kết quả không. */
-    private boolean waitForResultsPage(Page page) {
-        for (int i = 0; i < 10; i++) {
-            page.waitForTimeout(500);
-            if (page.url().contains("/results")) {
-                // Chờ thêm chút để chắc YouTube không đưa ngược về trang chủ.
-                page.waitForTimeout(1_000);
-                boolean stillOnResults = page.url().contains("/results");
-                log.info("Results page reached, still there after 1s = {} ({})", stillOnResults, page.url());
-                return stillOnResults;
-            }
-        }
-        log.info("Not on results page after 5s, page url = {}", page.url());
-        return false;
     }
 
     /** Lưu ảnh chụp trang lúc lỗi vào thư mục tạm để xem YouTube thực sự hiển thị gì. */

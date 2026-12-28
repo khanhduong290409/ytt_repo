@@ -16,10 +16,11 @@ COPY src ./src
 
 RUN mvn -B clean package -DskipTests
 
-# Install Chromium and the Linux libraries required by Playwright.
+# Install only Chromium's lightweight headless shell (what headless mode uses)
+# and the Linux libraries it needs.
 RUN mvn -B exec:java \
     -Dexec.mainClass=com.microsoft.playwright.CLI \
-    -Dexec.args="install --with-deps chromium"
+    -Dexec.args="install --with-deps --only-shell chromium"
 
 # Chromium is installed above. Without this, Playwright.create() downloads
 # Chromium + Firefox + WebKit again at runtime, which can exhaust the 512MB instance.
@@ -27,7 +28,7 @@ ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 
 EXPOSE 8080
 
-# Render free = 512MB: leave room for Chromium (it needs ~200-300MB outside the JVM heap).
-ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=45 -XX:+UseSerialGC -Xss512k"
+# Render free = 512MB: keep the JVM small (~200MB total) so Chromium gets the rest.
+ENV JAVA_TOOL_OPTIONS="-Xmx128m -XX:MaxMetaspaceSize=96m -XX:ReservedCodeCacheSize=32m -XX:TieredStopAtLevel=1 -XX:+UseSerialGC -Xss512k"
 
 CMD ["java", "-jar", "target/youtube-video-finder-1.0.0.jar"]
