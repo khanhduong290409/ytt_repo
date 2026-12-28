@@ -80,9 +80,12 @@ public class YoutubeBrowserService {
                 );
 
                 // Không tải ảnh, video, font: chỉ cần đọc link và click, tiết kiệm nhiều RAM.
+                // Chặn luôn script quảng cáo/theo dõi: rất nặng mà không cần cho việc tìm và click video.
                 context.route("**/*", route -> {
                     String type = route.request().resourceType();
-                    if ("image".equals(type) || "media".equals(type) || "font".equals(type)) {
+                    String url = route.request().url();
+                    if ("image".equals(type) || "media".equals(type) || "font".equals(type)
+                            || isAdOrTracking(url)) {
                         route.abort();
                     } else {
                         route.resume();
@@ -117,6 +120,11 @@ public class YoutubeBrowserService {
                         step = "mở trang video của kênh " + channelUrl;
                         String channelVideosUrl = channelUrl.replaceAll("/+$", "") + "/videos";
                         log.info("Not found in search ({} checked). Trying channel page {}", count, channelVideosUrl);
+                        // Đóng trang tìm kiếm để giải phóng RAM trước khi mở trang kênh.
+                        page.close();
+                        page = context.newPage();
+                        page.setDefaultTimeout(20_000);
+                        page.setDefaultNavigationTimeout(60_000);
                         page.navigate(
                                 channelVideosUrl,
                                 new Page.NavigateOptions()
@@ -206,6 +214,28 @@ public class YoutubeBrowserService {
     }
 
     private record ScanResult(boolean found, int checked) {
+    }
+
+    private static final java.util.List<String> AD_OR_TRACKING_PATTERNS = java.util.List.of(
+            "doubleclick.net",
+            "googlesyndication.com",
+            "googleadservices.com",
+            "google-analytics.com",
+            "googletagmanager.com",
+            "/pagead/",
+            "/ptracking",
+            "/api/stats/",
+            "/youtubei/v1/log_event",
+            "play.google.com/log"
+    );
+
+    private static boolean isAdOrTracking(String url) {
+        for (String pattern : AD_OR_TRACKING_PATTERNS) {
+            if (url.contains(pattern)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
