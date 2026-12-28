@@ -17,12 +17,17 @@ import java.time.Duration;
 @Service
 public class YoutubeMetadataService {
 
+    private static final org.slf4j.Logger log =
+            org.slf4j.LoggerFactory.getLogger(YoutubeMetadataService.class);
+
     private final HttpClient httpClient;
     private final ObjectMapper objectMapper;
 
     public YoutubeMetadataService(ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
         this.httpClient = HttpClient.newBuilder()
+                // HTTP/2 tới YouTube đôi khi bị ngắt trên máy chủ cloud; HTTP/1.1 ổn định hơn.
+                .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(Duration.ofSeconds(15))
                 .followRedirects(HttpClient.Redirect.NORMAL)
                 .build();
@@ -33,6 +38,29 @@ public class YoutubeMetadataService {
     }
 
     public VideoInfo getVideoInfo(String videoId) {
+        ResponseStatusException last = null;
+        for (int attempt = 1; attempt <= 3; attempt++) {
+            try {
+                return fetchVideoInfo(videoId);
+            } catch (ResponseStatusException exception) {
+                // Lỗi 422 (video riêng tư/bị xoá) thì thử lại cũng vô ích.
+                if (exception.getStatusCode().value() == HttpStatus.UNPROCESSABLE_ENTITY.value()) {
+                    throw exception;
+                }
+                last = exception;
+                log.warn("Metadata attempt {}/3 failed: {}", attempt, exception.getReason());
+                try {
+                    Thread.sleep(2_000L * attempt);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+        }
+        throw last;
+    }
+
+    private VideoInfo fetchVideoInfo(String videoId) {
         String videoUrl = "https://www.youtube.com/watch?v=" + videoId;
         String encodedUrl = URLEncoder.encode(videoUrl, StandardCharsets.UTF_8);
         URI endpoint = URI.create(
@@ -85,9 +113,13 @@ public class YoutubeMetadataService {
                     "Request lấy metadata bị gián đoạn."
             );
         } catch (Exception exception) {
+            Throwable root = exception;
+            while (root.getCause() != null && root.getCause() != root) {
+                root = root.getCause();
+            }
             throw new ResponseStatusException(
                     HttpStatus.BAD_GATEWAY,
-                    "Không thể kết nối YouTube để lấy metadata."
+                    "Không thể kết nối YouTube để lấy metadata. Chi tiết: " + root
             );
         }
     }

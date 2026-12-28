@@ -60,7 +60,16 @@ public class YoutubeVisitService {
     /** Chạy đồng bộ và chờ kết quả (dùng để test thủ công). */
     public VisitStatus visitNow(String videoId) {
         validate(videoId);
-        runVisit(videoId);
+        // Đang có lần truy cập khác cho video này: không mở thêm Chromium, trả trạng thái hiện tại.
+        if (!running.add(videoId)) {
+            log.info("Visit for {} already running, not starting another one", videoId);
+            return status(videoId, false);
+        }
+        try {
+            runVisit(videoId);
+        } finally {
+            running.remove(videoId);
+        }
         return status(videoId, true);
     }
 
