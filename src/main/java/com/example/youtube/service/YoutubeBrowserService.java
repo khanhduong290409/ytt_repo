@@ -146,8 +146,9 @@ public class YoutubeBrowserService {
 
                 Page page = context.newPage();
                 try {
-                    page.setDefaultTimeout(20_000);
-                    page.setDefaultNavigationTimeout(45_000);
+                    // Máy chủ CPU yếu: cho mỗi thao tác thêm thời gian.
+                    page.setDefaultTimeout(60_000);
+                    page.setDefaultNavigationTimeout(60_000);
 
                     step = "mở " + via + " (" + url + ")";
                     page.navigate(
@@ -170,14 +171,17 @@ public class YoutubeBrowserService {
                             "a#video-title[href*='" + videoId + "'], a[href*='/watch?v=" + videoId + "'], a[href*='/shorts/" + videoId + "']"
                     ).first();
                     target.scrollIntoViewIfNeeded();
-                    target.click();
+                    // Bấm xong đi tiếp ngay, không chờ trang mới tải xong: trên máy chủ CPU yếu
+                    // trang xem video có thể tải >20s. Bước dưới tự chờ URL đổi sang watch?v=...
+                    target.click(new Locator.ClickOptions().setNoWaitAfter(true).setTimeout(60_000));
 
                     // YouTube là SPA; chờ URL chuyển sang trang watch rồi xác minh Video ID.
+                    step = "chờ trang xem video mở ra sau khi click";
                     page.waitForFunction(
                             "id => window.location.href.includes('/watch') && " +
                                     "new URL(window.location.href).searchParams.get('v') === id",
                             videoId,
-                            new Page.WaitForFunctionOptions().setTimeout(30_000)
+                            new Page.WaitForFunctionOptions().setTimeout(60_000)
                     );
 
                     page.waitForTimeout(2_000);
