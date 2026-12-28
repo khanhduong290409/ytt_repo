@@ -1,0 +1,8 @@
+target/
+.idea/
+.vscode/
+*.iml
+*.log
+.DS_Store
+# Local VS Code "modernize" extension tooling, not part of the project
+.github/modernize/
