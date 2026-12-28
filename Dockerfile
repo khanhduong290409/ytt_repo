@@ -2,6 +2,11 @@
 # Keep Maven in the image because Playwright CLI is used to install Chromium.
 FROM maven:3.9.9-eclipse-temurin-21
 
+# Playwright's bundled Node.js driver needs libatomic, which this base image lacks.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libatomic1 \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 
 COPY pom.xml .
