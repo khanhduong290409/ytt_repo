@@ -21,9 +21,13 @@ RUN mvn -B exec:java \
     -Dexec.mainClass=com.microsoft.playwright.CLI \
     -Dexec.args="install --with-deps chromium"
 
+# Chromium is installed above. Without this, Playwright.create() downloads
+# Chromium + Firefox + WebKit again at runtime, which can exhaust the 512MB instance.
+ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
+
 EXPOSE 8080
 
 # Render free = 512MB: leave room for Chromium (it needs ~200-300MB outside the JVM heap).
-ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=45"
+ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=45 -XX:+UseSerialGC -Xss512k"
 
 CMD ["java", "-jar", "target/youtube-video-finder-1.0.0.jar"]

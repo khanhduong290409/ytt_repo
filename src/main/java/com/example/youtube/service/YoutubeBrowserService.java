@@ -58,7 +58,13 @@ public class YoutubeBrowserService {
                             .setHeadless(true)
                             .setArgs(java.util.List.of(
                                     "--no-sandbox",
-                                    "--disable-dev-shm-usage"
+                                    "--disable-dev-shm-usage",
+                                    // Giảm RAM/CPU cho máy chủ nhỏ (Render free 512MB).
+                                    "--disable-gpu",
+                                    "--disable-extensions",
+                                    "--disable-background-networking",
+                                    "--renderer-process-limit=1",
+                                    "--mute-audio"
                             ))
             );
 
@@ -68,6 +74,16 @@ public class YoutubeBrowserService {
                                 .setLocale("vi-VN")
                                 .setViewportSize(1365, 900)
                 );
+
+                // Không tải ảnh, video, font: chỉ cần đọc link và click, tiết kiệm nhiều RAM.
+                context.route("**/*", route -> {
+                    String type = route.request().resourceType();
+                    if ("image".equals(type) || "media".equals(type) || "font".equals(type)) {
+                        route.abort();
+                    } else {
+                        route.resume();
+                    }
+                });
 
                 Page page = context.newPage();
                 try {
